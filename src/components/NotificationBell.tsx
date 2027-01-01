@@ -177,7 +177,7 @@ export function NotificationBell({
           <div className="max-h-72 overflow-y-auto divide-y divide-[#1d2d47]">
             {recent.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-[#8ea0b8]">
-                No flood alerts recorded in {isDemo ? 'demo mode' : 'live mode'} yet.
+                No active alerts in {isDemo ? 'demo mode' : 'live mode'}.
               </div>
             ) : (
               recent.map((alert) => {

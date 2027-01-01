@@ -8,6 +8,7 @@ import {
   MapPin,
   Menu,
   Radio,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Waves,
@@ -82,6 +83,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<SystemStateSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   // Notification preferences (non-sensitive UI preferences)
   const [soundEnabled, setSoundEnabled] = useState(() => readBoolPref(SOUND_PREF_KEY, true));
@@ -179,15 +181,48 @@ export default function App() {
     void refreshState();
     void refreshAuth(null);
 
-    const es = new EventSource('/api/stream');
-    es.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as SystemStateSnapshot;
-        handleIncomingSnapshot(parsed);
-      } catch {
-        // Ignore malformed SSE frame
+    let es: EventSource | null = null;
+    let esFailures = 0;
+
+    try {
+      es = new EventSource('/api/stream');
+      es.onopen = () => {
+        esFailures = 0;
+      };
+      es.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as SystemStateSnapshot;
+          handleIncomingSnapshot(parsed);
+        } catch {
+          // Ignore malformed SSE frame
+        }
+      };
+      es.onerror = () => {
+        esFailures += 1;
+        // On serverless hosts (e.g. Vercel) SSE closes after a single frame; stop noisy
+        // reconnect loops and rely on the 5-second HTTP polling fallback below.
+        if (esFailures >= 2 && es) {
+          es.close();
+          es = null;
+        }
+      };
+    } catch {
+      es = null;
+    }
+
+    // Reliable 5-second HTTP poll guarantees live updates on both Node and Vercel serverless
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshState();
+      }
+    }, 5000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshState();
       }
     };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     // Listen to foreground FCM messages when web config is active
     let unsubscribeFcm: () => void = () => {};
@@ -214,7 +249,9 @@ export default function App() {
     navigator.serviceWorker?.addEventListener?.('message', handleSwMessage);
 
     return () => {
-      es.close();
+      es?.close();
+      window.clearInterval(pollInterval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubscribeFcm();
       navigator.serviceWorker?.removeEventListener?.('message', handleSwMessage);
     };
@@ -479,19 +516,59 @@ export default function App() {
 
         {/* Viewport Scroll Area */}
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-          {loadError && (
+          {loadError && snapshot && (
             <div
               role="alert"
-              className="mb-4 rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-4 py-3 text-xs text-[#fca5a5]"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-4 py-3 text-xs text-[#fca5a5]"
             >
-              {loadError}
+              <span>{loadError}</span>
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => {
+                  setRetrying(true);
+                  void refreshState().finally(() => setRetrying(false));
+                }}
+                className="inline-flex items-center gap-1.5 rounded border border-[#ef4444]/40 bg-[#0d1626] px-2.5 py-1 text-xs font-medium text-[#f1f5f9] hover:bg-[#172641] disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={retrying ? 'animate-spin' : ''} />
+                <span>Retry</span>
+              </button>
             </div>
           )}
 
           {!snapshot ? (
-            <div className="flex h-64 items-center justify-center rounded-lg border border-[#1d2d47] bg-[#0d1626] text-sm text-[#8ea0b8]">
-              Connecting to FLOODEX server...
-            </div>
+            loadError ? (
+              <div
+                role="alert"
+                className="mx-auto mt-10 flex max-w-lg flex-col items-center justify-center rounded-lg border border-[#ef4444]/40 bg-[#0d1626] px-6 py-10 text-center"
+              >
+                <AlertTriangle size={28} className="text-[#ef4444]" />
+                <h2 className="mt-3 text-base font-semibold text-[#f1f5f9]">
+                  Unable to reach FLOODEX API
+                </h2>
+                <p className="mt-1.5 text-xs text-[#fca5a5]">{loadError}</p>
+                <p className="mt-2 text-xs text-[#8ea0b8]">
+                  Check that the backend API routes are deployed and reachable, then retry.
+                </p>
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => {
+                    setRetrying(true);
+                    void refreshState().finally(() => setRetrying(false));
+                  }}
+                  className="mt-5 inline-flex items-center gap-2 rounded-md bg-[#0284c7] px-4 py-2 text-xs font-medium text-white hover:bg-[#0369a1] disabled:opacity-50"
+                >
+                  <RefreshCw size={14} className={retrying ? 'animate-spin' : ''} />
+                  <span>{retrying ? 'Retrying...' : 'Retry Connection'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex h-64 items-center justify-center rounded-lg border border-[#1d2d47] bg-[#0d1626] text-sm text-[#8ea0b8]">
+                Connecting to FLOODEX server...
+              </div>
+            )
           ) : (
             <div className="mx-auto max-w-[1440px]">
               {activeTab === 'dashboard' && (

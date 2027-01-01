@@ -28,7 +28,7 @@ import {
   getPublicFirebaseWebConfig,
   renderAlertMessage,
 } from './server/notifications.ts';
-import { loadStore, saveStore } from './server/store.ts';
+import { isServerlessRuntime, loadStore, saveStore } from './server/store.ts';
 import type {
   AlertSeverity,
   DemoScenarioState,
@@ -548,7 +548,24 @@ async function pollFirebaseOnce(): Promise<void> {
   }
 }
 
+let lastLivePollMs = 0;
+
+async function ensureFreshLiveReading(maxAgeMs = 4000): Promise<void> {
+  if (isServerlessRuntime) {
+    if (!liveLatest || Date.now() - lastLivePollMs >= maxAgeMs) {
+      await pollFirebaseOnce();
+      lastLivePollMs = Date.now();
+    }
+    return;
+  }
+  if (!liveLatest && !liveDiagnostics.firebaseLastPollAt) {
+    await pollFirebaseOnce();
+    lastLivePollMs = Date.now();
+  }
+}
+
 function restartPollScheduler(): void {
+  if (isServerlessRuntime) return;
   if (pollTimer) clearInterval(pollTimer);
   const seconds = Math.max(2, Math.min(60, Math.round(store.firebaseConfig.pollIntervalSeconds || 5)));
   pollTimer = setInterval(() => {
@@ -753,7 +770,7 @@ function setDemoPlayback(playing: boolean): void {
     demoTimer = null;
   }
   demoScenario = { ...demoScenario, isPlaying: playing };
-  if (playing) {
+  if (playing && !isServerlessRuntime) {
     demoTimer = setInterval(() => {
       void emitDemoTick();
     }, 3000);
@@ -764,20 +781,44 @@ function setDemoPlayback(playing: boolean): void {
 // API Routes
 // =====================================
 
-app.get('/api/state', (_req: Request, res: Response) => {
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    runtime: isServerlessRuntime ? 'vercel-serverless' : 'node-server',
+    firebaseDatabaseUrl: store.firebaseConfig.databaseUrl,
+    dataPath: store.firebaseConfig.dataPath,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/state', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  await ensureFreshLiveReading();
   res.json(buildSnapshot());
 });
 
 app.get('/api/config/public', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json(getPublicFirebaseWebConfig(store.firebaseConfig.databaseUrl));
 });
 
-app.get('/api/stream', (req: Request, res: Response) => {
+app.get('/api/stream', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
+  await ensureFreshLiveReading();
+  res.write(`retry: 5000\n`);
   res.write(`data: ${JSON.stringify(buildSnapshot())}\n\n`);
+
+  // Serverless functions cannot hold open long-lived SSE sockets; close cleanly after sending
+  // the fresh snapshot so clients seamlessly continue via 5-second HTTP polling.
+  if (isServerlessRuntime) {
+    res.end();
+    return;
+  }
+
   sseClients.add(res);
 
   const heartbeat = setInterval(() => {
@@ -948,8 +989,12 @@ function filterReadingsByRange(readings: SensorReading[], query: Request['query'
   return readings.filter((r) => r.readingTimestampMs >= fromMs && r.readingTimestampMs <= toMs);
 }
 
-app.get('/api/history', (req: Request, res: Response) => {
+app.get('/api/history', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   const mode: OperatingMode = req.query.mode === 'demo' ? 'demo' : 'live';
+  if (mode === 'live') {
+    await ensureFreshLiveReading();
+  }
   const source = mode === 'demo' ? demoReadings : store.liveReadings;
   const filtered = filterReadingsByRange(source, req.query);
   res.json({ mode, readings: filtered });
@@ -1034,8 +1079,12 @@ app.get('/api/history/export', (req: Request, res: Response) => {
 });
 
 // Alerts Routes
-app.get('/api/alerts', (req: Request, res: Response) => {
+app.get('/api/alerts', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   const mode: OperatingMode = req.query.mode === 'demo' ? 'demo' : 'live';
+  if (mode === 'live') {
+    await ensureFreshLiveReading();
+  }
   const source = mode === 'demo' ? demoAlerts : store.liveAlerts;
   const alerts = [...source].reverse();
   res.json({ mode, alerts });
@@ -1440,6 +1489,12 @@ app.delete('/api/subscriptions/:id', requireAdmin, (req: Request, res: Response)
   res.json({ ok: true });
 });
 
+// JSON 404 fallback for unknown API endpoints (never return HTML)
+app.use('/api', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
 // Serve frontend via Vite middleware (dev) or static dist (prod)
 async function startServer(): Promise<void> {
   const isProd = process.env.NODE_ENV === 'production';
@@ -1493,4 +1548,9 @@ async function startServer(): Promise<void> {
   });
 }
 
-void startServer();
+if (!isServerlessRuntime) {
+  void startServer();
+}
+
+export { app };
+export default app;

@@ -21,7 +21,12 @@ export interface PersistedStore {
   liveAlerts: FloodAlertEvent[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.FLOODEX_NO_LISTEN,
+);
+const DATA_DIR = isServerlessRuntime
+  ? path.resolve('/tmp', 'floodex-data')
+  : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.resolve(DATA_DIR, 'floodex-store.json');
 const MAX_HISTORY_RECORDS = 5000;
 const MAX_ALERT_RECORDS = 1000;

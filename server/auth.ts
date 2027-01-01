@@ -3,20 +3,29 @@ import type { Request, Response, NextFunction } from 'express';
 import type { AuthStatus } from '../src/shared/types.ts';
 
 interface SessionEntry {
-  token: string;
+  jti: string;
   username: string;
   createdAt: number;
   expiresAt: number;
 }
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
-const sessions = new Map<string, SessionEntry>();
+const FALLBACK_SIGNING_KEY = crypto.randomBytes(32);
+const revokedTokenIds = new Map<string, number>();
 
-function pruneSessions() {
+function getSigningKey(): Buffer {
+  const configured = process.env.SESSION_SECRET?.trim();
+  if (configured && configured.length >= 16) {
+    return crypto.createHash('sha256').update(configured, 'utf8').digest();
+  }
+  return FALLBACK_SIGNING_KEY;
+}
+
+function pruneRevocations(): void {
   const now = Date.now();
-  for (const [token, entry] of sessions.entries()) {
-    if (entry.expiresAt <= now) {
-      sessions.delete(token);
+  for (const [jti, expiresAt] of revokedTokenIds.entries()) {
+    if (expiresAt <= now) {
+      revokedTokenIds.delete(jti);
     }
   }
 }
@@ -52,21 +61,68 @@ export function getEnvAdminPassword(): string | null {
   return null;
 }
 
+function signTokenPayload(payloadB64: string): string {
+  return crypto
+    .createHmac('sha256', getSigningKey())
+    .update(payloadB64, 'utf8')
+    .digest('base64url');
+}
+
+function verifyAndDecodeToken(token: string): SessionEntry | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, signatureB64] = parts;
+  if (!payloadB64 || !signatureB64) return null;
+
+  const expectedSig = signTokenPayload(payloadB64);
+  const actualBuf = Buffer.from(signatureB64, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (actualBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(actualBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as Partial<SessionEntry>;
+    if (
+      typeof parsed.jti !== 'string' ||
+      typeof parsed.username !== 'string' ||
+      typeof parsed.createdAt !== 'number' ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
+      return null;
+    }
+    if (parsed.expiresAt <= Date.now()) return null;
+    if (revokedTokenIds.has(parsed.jti)) return null;
+    return {
+      jti: parsed.jti,
+      username: parsed.username,
+      createdAt: parsed.createdAt,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function createSession(username: string): string {
-  pruneSessions();
-  const token = crypto.randomBytes(32).toString('base64url');
+  pruneRevocations();
   const now = Date.now();
-  sessions.set(token, {
-    token,
+  const payload: SessionEntry = {
+    jti: crypto.randomBytes(16).toString('base64url'),
     username,
     createdAt: now,
     expiresAt: now + SESSION_TTL_MS,
-  });
-  return token;
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = signTokenPayload(payloadB64);
+  return `${payloadB64}.${sig}`;
 }
 
 export function revokeSession(token: string): void {
-  sessions.delete(token);
+  pruneRevocations();
+  const entry = verifyAndDecodeToken(token);
+  if (entry) {
+    revokedTokenIds.set(entry.jti, entry.expiresAt);
+  }
 }
 
 export function extractBearerToken(req: Request): string | null {
@@ -78,16 +134,10 @@ export function extractBearerToken(req: Request): string | null {
 }
 
 export function getSessionFromRequest(req: Request): SessionEntry | null {
-  pruneSessions();
+  pruneRevocations();
   const token = extractBearerToken(req);
   if (!token) return null;
-  const entry = sessions.get(token);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    sessions.delete(token);
-    return null;
-  }
-  return entry;
+  return verifyAndDecodeToken(token);
 }
 
 export function getAuthStatus(req: Request, storedAdminHash: string | null): AuthStatus {

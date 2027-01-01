@@ -27,15 +27,35 @@ async function requestJson<T>(
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const resp = await fetch(url, { ...options, headers });
-  const data = (await resp.json().catch(() => ({}))) as T & { error?: string };
+  const resp = await fetch(url, {
+    ...options,
+    cache: 'no-store',
+    headers,
+  });
+  const contentType = resp.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? ((await resp.json().catch(() => ({}))) as T & { error?: string })
+    : ({} as T & { error?: string });
   if (!resp.ok) {
+    if (resp.status === 404 && !data.error) {
+      throw new Error(
+        `API endpoint not found (404) at ${url}. Verify backend routing on your deployment.`,
+      );
+    }
     throw new Error(data.error || `Request failed (${resp.status})`);
   }
   return data;
 }
 
 export const api = {
+  getHealth: () =>
+    requestJson<{
+      ok: boolean;
+      runtime: string;
+      firebaseDatabaseUrl: string;
+      dataPath: string;
+      timestamp: string;
+    }>('/api/health'),
   getState: () => requestJson<SystemStateSnapshot>('/api/state'),
   getPublicConfig: () => requestJson<PublicFirebaseWebConfig>('/api/config/public'),
   getAuthStatus: (token: string | null) =>

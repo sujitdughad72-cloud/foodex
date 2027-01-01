@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   Lock,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   AlertSeverity,
@@ -158,8 +159,20 @@ export function AlertsView({
       </section>
 
       {error && (
-        <div className="rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-4 py-3 text-xs text-[#fca5a5]">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-4 py-3 text-xs text-[#fca5a5]"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadAlerts()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded border border-[#ef4444]/40 bg-[#0d1626] px-2.5 py-1 text-xs font-medium text-[#f1f5f9] hover:bg-[#172641] disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+            <span>Retry</span>
+          </button>
         </div>
       )}
 
@@ -204,9 +217,13 @@ export function AlertsView({
           <div className="p-8 text-center text-sm text-[#8ea0b8]">Loading alerts...</div>
         ) : filtered.length === 0 ? (
           <div className="px-6 py-14 text-center">
-            <p className="text-sm font-medium text-[#cbd5e1]">No flood alert events recorded</p>
+            <p className="text-sm font-medium text-[#cbd5e1]">
+              {error ? 'Alerts unavailable right now' : 'No active alerts'}
+            </p>
             <p className="mt-1 text-xs text-[#8ea0b8]">
-              {isDemo
+              {error
+                ? 'Use the Retry button above to reconnect to the FLOODEX alerts API.'
+                : isDemo
                 ? 'Switch the demo scenario to Rising (Warning) or Flash Flood (Danger) and step through consecutive readings to trigger an in-app test alert.'
                 : 'Alerts are generated automatically when consecutive valid sensor readings exceed configured Warning or Danger thresholds.'}
             </p>
