@@ -1448,9 +1448,36 @@ async function startServer(): Promise<void> {
   if (!isProd || !fs.existsSync(distDir)) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
+
+    // Vite 8 emits an unconditional HMR WebSocket transport in /@vite/client even when
+    // hmr/ws are false in middlewareMode. Swap only that dead transport for a no-op so
+    // no WebSocket is opened AND plugin calls (e.g. vite-plugin-pwa) to import.meta.hot.send()
+    // do not throw SendBeforeConnectError.
+    app.get('/@vite/client', async (_req: Request, res: Response, next: express.NextFunction) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const noopTransport =
+          'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, async send() {} });';
+        const transportPattern =
+          /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/;
+        const patched = transportPattern.test(result.code)
+          ? result.code.replace(transportPattern, noopTransport)
+          : result.code;
+        res.type('application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(patched);
+      } catch {
+        next();
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     app.use(express.static(distDir));
