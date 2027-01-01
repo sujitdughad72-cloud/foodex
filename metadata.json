@@ -1,0 +1,6 @@
+{
+  "name": "FLOODEX",
+  "description": "Real-Time Flood Monitoring & Early Warning System integrating ESP32-S3, SX1262 LoRa, ultrasonic, flow, RTC, and GPS hardware via Firebase Realtime Database.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

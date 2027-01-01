@@ -1,0 +1,115 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #080f1c;
+  --bg-surface: #0d1626;
+  --bg-elevated: #121e33;
+  --bg-hover: #172641;
+  --border-hairline: #1d2d47;
+  --border-strong: #293d5f;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8ea0b8;
+  --status-normal: #22c55e;
+  --status-warning: #eab308;
+  --status-danger: #ef4444;
+  --status-offline: #94a3b8;
+  --accent-primary: #38bdf8;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Leaflet dark theme integration */
+.leaflet-container {
+  background-color: #0b1322;
+  font-family: var(--font-sans);
+}
+
+.leaflet-popup-content-wrapper {
+  background-color: #0d1626;
+  color: #f1f5f9;
+  border: 1px solid #293d5f;
+  border-radius: 6px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+}
+
+.leaflet-popup-tip {
+  background-color: #0d1626;
+  border: 1px solid #293d5f;
+}
+
+.leaflet-popup-close-button {
+  color: #94a3b8 !important;
+}
+
+.leaflet-popup-close-button:hover {
+  color: #f1f5f9 !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: #0d1626 !important;
+  color: #e2e8f0 !important;
+  border-color: #1d2d47 !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: #172641 !important;
+  color: #ffffff !important;
+}
+
+.leaflet-control-attribution {
+  background-color: rgba(8, 15, 28, 0.85) !important;
+  color: #8ea0b8 !important;
+  font-size: 11px !important;
+}
+
+.leaflet-control-attribution a {
+  color: #93c5fd !important;
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080f1c;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1d2d47;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #293d5f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
